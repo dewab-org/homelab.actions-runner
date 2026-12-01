@@ -96,7 +96,7 @@ on:
         default: https://vault.viking.org
         type: string
       vault_role:
-        description: Vault Kubernetes auth role granting read on secret/harbor.
+        description: Vault Kubernetes auth role granting read on secret/harbor-ci (robot$ci only).
         default: images-ci
         type: string
     outputs:
@@ -164,12 +164,12 @@ jobs:
             role='${{ inputs.vault_role }}' jwt="$(cat "$sa")")"
           [ -n "$token" ] || { echo "::error::Vault login returned an empty token" >&2; exit 1; }
           echo "::add-mask::$token"
-          user="$(VAULT_TOKEN="$token" vault kv get -field=ROBOT_CI_NAME secret/harbor)"
-          pass="$(VAULT_TOKEN="$token" vault kv get -field=ROBOT_CI_SECRET secret/harbor)"
+          user="$(VAULT_TOKEN="$token" vault kv get -field=ROBOT_CI_NAME secret/harbor-ci)"
+          pass="$(VAULT_TOKEN="$token" vault kv get -field=ROBOT_CI_SECRET secret/harbor-ci)"
           # Assert the policy actually granted the read; a successful login is
           # not evidence that the secret came back.
           [ -n "$user" ] && [ -n "$pass" ] || {
-            echo "::error::Harbor robot credential missing from secret/harbor" >&2; exit 1; }
+            echo "::error::Harbor robot credential missing from secret/harbor-ci" >&2; exit 1; }
           echo "::add-mask::$pass"
           echo "HARBOR_ROBOT_USER=$user" >> "$GITHUB_ENV"
           echo "HARBOR_ROBOT_PASS=$pass" >> "$GITHUB_ENV"
