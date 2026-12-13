@@ -63,8 +63,8 @@ COPY --from=hashicorp-builder /usr/local/bin/terraform /usr/local/bin/terraform
 COPY --from=hashicorp-builder /usr/local/bin/vault /usr/local/bin/vault
 COPY --from=hashicorp-builder /usr/local/bin/buildctl /usr/local/bin/buildctl
 
-# Drop npm from every Node the runner bundles (node20, node24 and their
-# _alpine twins). JavaScript actions run with the node binary under
+# Drop npm from every Node the runner bundles (node24 and node24_alpine since
+# runner 2.339.0 retired node20). JavaScript actions run with the node binary under
 # externals/; npm there is never on PATH and never invoked. Its vendored
 # node-tar keeps collecting findings: tar 6.2.1 (critical) in Node 20's npm in
 # 2026-11, then 22 highs fixed only in tar 8 (2026-12) in Node 24's npm 7.5.22,
@@ -76,7 +76,6 @@ RUN set -eu; \
       rm -rf "$n/lib/node_modules/npm" "$n/lib/node_modules/corepack" \
              "$n/bin/npm" "$n/bin/npx" "$n/bin/corepack"; \
     done; \
-    /home/runner/externals/node20/bin/node --version; \
     /home/runner/externals/node24/bin/node --version; \
     left="$(find /home/runner/externals -path '*node_modules/tar/package.json')"; \
     if [ -n "$left" ]; then echo "node-tar still present: $left" >&2; exit 1; fi
