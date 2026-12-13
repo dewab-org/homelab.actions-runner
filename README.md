@@ -8,12 +8,17 @@ The image extends `ghcr.io/actions/actions-runner:latest`, installs a homelab CA
 
 - Python 3.12 via the base distro `python3`
 - `pip`
-- `ansible-core` 2.15 in an isolated virtualenv
+- `ansible-core` 2.22 in an isolated virtualenv (`/opt/ansible`), matching the AWX EE
 - Packer
 - Terraform
 - `sshpass`
 - `xorriso`
 - `git`, `curl`, `jq`, `rsync`, `zip`, `unzip`
+
+It also removes what the runner never uses, because it only adds findings:
+Docker Engine (the scale set runs `containerMode: kubernetes`, so there is no
+daemon; images are built with `buildctl` against the in-cluster BuildKit) and
+npm from the runner's bundled Node. The build fails if either comes back.
 
 Packer and Terraform are fetched in a separate builder stage and only the final binaries are copied into the runtime image.
 
