@@ -8,7 +8,7 @@ The image extends `ghcr.io/actions/actions-runner:latest`, installs a homelab CA
 
 - Python 3.12 via the base distro `python3`
 - `pip`
-- `ansible-core` 2.22 in an isolated virtualenv (`/opt/ansible`), matching the AWX EE
+- `ansible-core` 2.21 in an isolated virtualenv (`/opt/ansible`): the newest line on Python 3.12, still supporting Python 3.9 (EL9) targets
 - Packer
 - Terraform
 - `sshpass`

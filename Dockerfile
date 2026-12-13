@@ -50,11 +50,12 @@ USER root
 ARG DEBIAN_FRONTEND=noninteractive
 ARG PACKER_VERSION=1.14.2
 ARG TERRAFORM_VERSION=1.14.6
-# ansible-core matches the AWX execution environment (ee-homelab, 2.22), which
-# runs against the same EL9 (Python 3.9), EL10 and Ubuntu 24.04 hosts. The
-# 2.15 pin dated from EL8 targets (Python 3.6), retired 2026-12-10; 2.15 is
-# itself end of life.
-ARG ANSIBLE_CORE_VERSION=2.22.1
+# ansible-core 2.21: the newest line that runs on this image's Python 3.12
+# (2.22 needs 3.13 on the controller; the AWX EE runs 2.22). 2.21 still
+# supports Python 3.9 targets (EL9); EL10 and Ubuntu 24.04 are 3.12. The 2.15
+# pin dated from EL8 targets (Python 3.6), retired 2026-12-10; 2.15 is itself
+# end of life.
+ARG ANSIBLE_CORE_VERSION=2.21.7
 ARG VAULT_VERSION=2.2.2
 ARG BUILDKIT_VERSION=v0.35.1
 
