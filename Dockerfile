@@ -63,23 +63,29 @@ COPY --from=hashicorp-builder /usr/local/bin/terraform /usr/local/bin/terraform
 COPY --from=hashicorp-builder /usr/local/bin/vault /usr/local/bin/vault
 COPY --from=hashicorp-builder /usr/local/bin/buildctl /usr/local/bin/buildctl
 
-# Drop npm from the runner's bundled Node 20. JavaScript actions are run with
-# the node binary under externals/; npm there is never on PATH and never
-# invoked. Upstream's Node 20 npm still vendors tar 6.2.1 (critical, fixed in
-# 7.5.19), in ghcr.io/actions/actions-runner itself as of runner 2.338.2;
-# Node 24's npm is already on a fixed tar. The check fails the build if any
-# node-tar older than 7.5.19 is left anywhere under externals, so a future
-# runner that brings one back is caught here and not by a scan in the cluster.
-RUN rm -rf /home/runner/externals/node20/lib/node_modules/npm \
-           /home/runner/externals/node20/bin/npm \
-           /home/runner/externals/node20/bin/npx \
-    && /home/runner/externals/node20/bin/node --version \
-    && old="$(find /home/runner/externals -path '*node_modules/tar/package.json' \
-              -exec sh -c 'v=$(sed -n "s/.*\"version\": *\"\([0-9.]*\)\".*/\1/p" "$1" | head -1); \
-                           [ "$(printf "%s\n7.5.19\n" "$v" | sort -V | head -1)" = "7.5.19" ] || echo "$v $1"' _ {} \;)" \
-    && if [ -n "$old" ]; then echo "node-tar older than 7.5.19 still present:" >&2; echo "$old" >&2; exit 1; fi
+# Drop npm from every Node the runner bundles (node20, node24 and their
+# _alpine twins). JavaScript actions run with the node binary under
+# externals/; npm there is never on PATH and never invoked. Its vendored
+# node-tar keeps collecting findings: tar 6.2.1 (critical) in Node 20's npm in
+# 2026-11, then 22 highs fixed only in tar 8 (2026-12) in Node 24's npm 7.5.22,
+# which the newest npm still bundles. The check fails the build if any
+# node-tar is left anywhere under externals, so a runner release that adds
+# one back is caught here and not by a scan in the cluster.
+RUN set -eu; \
+    for n in /home/runner/externals/node*; do \
+      rm -rf "$n/lib/node_modules/npm" "$n/lib/node_modules/corepack" \
+             "$n/bin/npm" "$n/bin/npx" "$n/bin/corepack"; \
+    done; \
+    /home/runner/externals/node20/bin/node --version; \
+    /home/runner/externals/node24/bin/node --version; \
+    left="$(find /home/runner/externals -path '*node_modules/tar/package.json')"; \
+    if [ -n "$left" ]; then echo "node-tar still present: $left" >&2; exit 1; fi
 
+# upgrade: the runner base image is rebuilt with its Ubuntu packages as of
+# its release, and fixed libc/dbus updates land later.
+# hadolint ignore=DL3005
 RUN apt-get update \
+    && apt-get -y upgrade \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         git \
