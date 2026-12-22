@@ -17,7 +17,7 @@ The image extends `ghcr.io/actions/actions-runner:latest`, installs a homelab CA
 
 It also removes what the runner never uses, because it only adds findings:
 Docker Engine (the scale set runs `containerMode: kubernetes`, so there is no
-daemon; images are built with `buildctl` against the in-cluster BuildKit) and
+daemon; images are built with `buildctl` against a BuildKit daemon) and
 npm from the runner's bundled Node. The build fails if either comes back.
 
 Packer and Terraform are fetched in a separate builder stage and only the final binaries are copied into the runtime image.
@@ -53,6 +53,46 @@ Expected repository configuration:
 - Organization or repository secret `HOMELAB_CA_PEM`: the PEM bundle baked into the runner image
 - Organization or repository secret `GHCR_USERNAME`: account name used to push the image
 - Organization or repository secret `GHCR_TOKEN`: token with `write:packages` for `ghcr.io`
+
+## Shared image pipeline
+
+Other repositories build their images with these two pieces. Pin both to a
+commit SHA.
+
+**`.github/workflows/build-image.yml`** (reusable workflow) builds one image and
+publishes it to Harbor and GHCR. `builder` picks where the build runs:
+
+| `builder` | Where | Notes |
+| --- | --- | --- |
+| `cluster` (default) | BuildKit in k3s (`homelab.k8s-workloads/buildkit`) | 4 CPU, on `k3s-n02` |
+| `docker01` | BuildKit on docker01 (`homelab.awx-automations` `playbooks/deploy-buildkit.yml`) | 6 CPU; needs the client certificate mounted in the runner pods. Falls back to `cluster` with a warning when it does not answer |
+
+**`.github/actions/harbor-scan`** (composite action) fails a job on fixable
+HIGH/CRITICAL findings, using the scan Harbor runs on every push. The runner
+downloads and scans nothing. It also writes the findings as SARIF for GitHub's
+Security tab:
+
+```yaml
+scan:
+  needs: build
+  runs-on: arc-runners
+  permissions:
+    contents: read
+    security-events: write
+  steps:
+    - uses: dewab-org/homelab.actions-runner/.github/actions/harbor-scan@<sha>
+      with:
+        image: harbor.lab.local/homelab/my-image:1.2.3
+        packages: os # or `all`
+        sarif_file: scan.sarif
+    - if: always()
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: scan.sarif
+```
+
+A missing, failed or unreadable scan fails the job; it never passes for clean.
+Harbor's report has no file paths, so alerts name the image and package.
 
 ## Quality Checks
 

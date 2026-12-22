@@ -7,9 +7,14 @@
 #
 #   * No docker/setup-buildx-action or docker/build-push-action. The scale set
 #     runs containerMode: kubernetes, so a job gets a pod with no Docker
-#     daemon, and the runner image has no docker CLI. buildctl talks to the
-#     BuildKit daemon in homelab.k8s-workloads/buildkit over gRPC and needs
-#     neither.
+#     daemon, and the runner image has no docker CLI. buildctl talks to a
+#     BuildKit daemon over gRPC and needs neither.
+#   * Two builders. `builder: docker01` uses the one on docker01
+#     (homelab.awx-automations playbooks/deploy-buildkit.yml), which has far
+#     more CPU to spare and requires the client certificate mounted in the
+#     runner pods. If it does not answer, the build goes to the in-cluster one
+#     (homelab.k8s-workloads/buildkit) with a warning: a build should not
+#     fail because one of two builders is down.
 #   * No docker/login-action either: `docker login` wants a daemon. The
 #     credentials are written straight to ~/.docker/config.json, which buildctl
 #     reads and forwards to the builder.
@@ -89,7 +94,14 @@ on:
       runs_on:
         default: arc-runners
         type: string
+      builder:
+        description: >-
+          `cluster` (in-cluster BuildKit) or `docker01` (BuildKit on docker01,
+          falling back to the cluster when it does not answer).
+        default: cluster
+        type: string
       buildkit_endpoint:
+        description: The in-cluster builder, also the fallback for docker01.
         default: tcp://buildkit.buildkit.svc.cluster.local:1234
         type: string
       vault_addr:
@@ -121,7 +133,6 @@ jobs:
       # vault.viking.org and harbor.lab.local. Do not point it at a repo path -
       # *.pem is gitignored in several repos, so the file exists locally and is
       # absent in CI, which fails with "Error loading CA File".
-      BUILDKIT_HOST: ${{ inputs.buildkit_endpoint }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -154,6 +165,44 @@ jobs:
           fi
           export PATH="$bindir:$PATH"
           buildctl --version && vault version
+
+      # `debug workers` is a real API call: unlike a port check it cannot pass
+      # while the builder is unable to build or refuses our certificate.
+      - name: Choose a builder
+        env:
+          BUILDER: ${{ inputs.builder }}
+          CLUSTER: ${{ inputs.buildkit_endpoint }}
+        run: |
+          set -euo pipefail
+          wrapper="${RUNNER_TEMP}/bk"
+          case "$BUILDER" in
+            cluster) use=cluster ;;
+            docker01)
+              crt=/etc/buildkit-client
+              remote=(buildctl --addr tcp://buildkit.lab.local:1234
+                --tlsservername buildkit.lab.local
+                --tlscacert /etc/ssl/certs/ca-certificates.crt
+                --tlscert "$crt/tls.crt" --tlskey "$crt/tls.key")
+              use=cluster
+              for try in 1 2 3; do
+                if timeout 15 "${remote[@]}" debug workers; then use=docker01; break; fi
+                [ "$try" = 3 ] || sleep 5
+              done
+              [ "$use" = docker01 ] || echo "::warning::the builder on docker01 did not answer; using the in-cluster one"
+              ;;
+            *) echo "::error::unknown builder '$BUILDER' (cluster or docker01)" >&2; exit 1 ;;
+          esac
+          if [ "$use" = docker01 ]; then
+            cmd=("${remote[@]}")
+          else
+            cmd=(buildctl --addr "$CLUSTER")
+            timeout 30 "${cmd[@]}" debug workers
+          fi
+          { echo '#!/bin/bash'; printf 'exec'; printf ' %q' "${cmd[@]}"; echo ' "$@"'; } > "$wrapper"
+          chmod 0755 "$wrapper"
+          echo "BUILDCTL=$wrapper" >> "$GITHUB_ENV"
+          echo "BUILDER_USED=$use" >> "$GITHUB_ENV"
+          echo "building on: $use"
 
       - name: Read the Harbor robot credential from Vault
         run: |
@@ -229,7 +278,7 @@ jobs:
           [ -n "${{ inputs.target }}" ] && args+=(--opt "target=${{ inputs.target }}")
           [ "${{ inputs.no_cache }}" = "true" ] && args+=(--no-cache)
 
-          buildctl build \
+          "$BUILDCTL" build \
             --frontend dockerfile.v0 \
             --local "context=${{ inputs.context }}" \
             --local "dockerfile=${{ inputs.context }}" \
@@ -277,6 +326,8 @@ jobs:
         run: |
           {
             echo "### ${{ inputs.image_name }}"
+            echo ""
+            echo "Built on: ${BUILDER_USED}"
             echo ""
             echo "| tag | Harbor | GHCR |"
             echo "| --- | --- | --- |"

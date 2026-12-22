@@ -1,0 +1,57 @@
+name: Harbor scan gate
+description: >-
+  Fail on fixable HIGH/CRITICAL findings, using the Trivy scan Harbor runs on
+  every push instead of scanning the image again on the runner. In-cluster
+  runners only: it needs Harbor, Vault and the runner's ServiceAccount token.
+
+inputs:
+  image:
+    description: harbor.lab.local/<project>/<repository>:<tag>, already pushed.
+    required: true
+  packages:
+    description: >-
+      Which packages fail the build: `os` (only what a rebuild can fix) or
+      `all` (language packages and bundled binaries too).
+    default: os
+  sarif_file:
+    description: Where to write all HIGH/CRITICAL findings for upload-sarif.
+    default: harbor-scan.sarif
+  timeout:
+    description: Seconds to wait for Harbor to finish scanning.
+    default: "900"
+  vault_addr:
+    default: https://vault.viking.org
+    description: Vault address.
+  vault_role:
+    default: images-ci
+    description: Vault Kubernetes auth role that can read secret/harbor-ci.
+
+runs:
+  using: composite
+  steps:
+    - name: Check Harbor's scan
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PACKAGES: ${{ inputs.packages }}
+        SARIF_FILE: ${{ inputs.sarif_file }}
+        SCAN_TIMEOUT: ${{ inputs.timeout }}
+        VAULT_ADDR: ${{ inputs.vault_addr }}
+        VAULT_ROLE: ${{ inputs.vault_role }}
+        # The estate CA is in the runner image's system store, which not every
+        # Python build uses by default.
+        SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      run: |
+        set -euo pipefail
+        sa=/var/run/secrets/kubernetes.io/serviceaccount/token
+        [ -r "$sa" ] || { echo "::error::no ServiceAccount token - not an in-cluster runner?" >&2; exit 1; }
+        VAULT_TOKEN="$(vault write -field=token auth/kubernetes/login role="$VAULT_ROLE" jwt="$(cat "$sa")")"
+        [ -n "$VAULT_TOKEN" ] || { echo "::error::Vault login returned an empty token" >&2; exit 1; }
+        echo "::add-mask::$VAULT_TOKEN"
+        export VAULT_TOKEN
+        HARBOR_USER="$(vault kv get -field=ROBOT_CI_NAME secret/harbor-ci)"
+        HARBOR_PASS="$(vault kv get -field=ROBOT_CI_SECRET secret/harbor-ci)"
+        echo "::add-mask::$HARBOR_PASS"
+        export HARBOR_USER HARBOR_PASS
+        python3 "$GITHUB_ACTION_PATH/harbor_scan.py" "$IMAGE" \
+          --packages "$PACKAGES" --sarif "$SARIF_FILE" --timeout "$SCAN_TIMEOUT"
