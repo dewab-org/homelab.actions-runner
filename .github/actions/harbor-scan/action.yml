@@ -13,6 +13,9 @@ inputs:
       Which packages fail the build: `os` (only what a rebuild can fix) or
       `all` (language packages and bundled binaries too).
     default: os
+  severity:
+    description: Lowest severity that fails the build, `high` or `critical`.
+    default: high
   sarif_file:
     description: Where to write all HIGH/CRITICAL findings for upload-sarif.
     default: harbor-scan.sarif
@@ -34,6 +37,7 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         PACKAGES: ${{ inputs.packages }}
+        SEVERITY: ${{ inputs.severity }}
         SARIF_FILE: ${{ inputs.sarif_file }}
         SCAN_TIMEOUT: ${{ inputs.timeout }}
         VAULT_ADDR: ${{ inputs.vault_addr }}
@@ -54,4 +58,4 @@ runs:
         echo "::add-mask::$HARBOR_PASS"
         export HARBOR_USER HARBOR_PASS
         python3 "$GITHUB_ACTION_PATH/harbor_scan.py" "$IMAGE" \
-          --packages "$PACKAGES" --sarif "$SARIF_FILE" --timeout "$SCAN_TIMEOUT"
+          --packages "$PACKAGES" --severity "$SEVERITY" --sarif "$SARIF_FILE" --timeout "$SCAN_TIMEOUT"

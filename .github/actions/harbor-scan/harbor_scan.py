@@ -184,6 +184,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("ref", help="harbor.lab.local/<project>/<repository>:<tag>")
     parser.add_argument("--packages", choices=("os", "all"), default="os")
+    parser.add_argument(
+        "--severity", choices=("high", "critical"), default="high", help="lowest severity that fails the build"
+    )
     parser.add_argument("--sarif", help="write the HIGH/CRITICAL findings here")
     parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for the scan")
     args = parser.parse_args()
@@ -201,7 +204,11 @@ def main():
     unique = {(f["id"], f["package"], f["version"]): f for f in findings if f["severity"] in GATED}
     serious = sorted(unique.values(), key=lambda f: (f["severity"], f["package"], f["id"]))
     gated = [
-        f for f in serious if f.get("fix_version") and (args.packages == "all" or is_os_package(f, types))
+        f
+        for f in serious
+        if f.get("fix_version")
+        and (args.severity == "high" or f["severity"] == "Critical")
+        and (args.packages == "all" or is_os_package(f, types))
     ]
 
     if args.sarif:
@@ -209,13 +216,14 @@ def main():
             json.dump(to_sarif(serious, scanner, args.ref), out)
 
     what = "OS packages" if args.packages == "os" else "packages"
+    level = "HIGH/CRITICAL" if args.severity == "high" else "CRITICAL"
     lines = [
         f"### Scan of `{args.ref}`",
         "",
         f"{scanner['name']} {scanner['version']} in Harbor, {generated}, `{digest}`",
         "",
         f"- HIGH/CRITICAL findings: {len(serious)}",
-        f"- of those, fixable in {what} (these fail the build): **{len(gated)}**",
+        f"- of those, fixable {level} in {what} (these fail the build): **{len(gated)}**",
     ]
     if gated:
         lines += ["", "| Severity | Package | Installed | Fixed in | ID |", "| --- | --- | --- | --- | --- |"]
@@ -228,7 +236,7 @@ def main():
             out.write("\n".join(lines) + "\n")
 
     if gated:
-        print(f"::error::{len(gated)} fixable HIGH/CRITICAL findings in {what}")
+        print(f"::error::{len(gated)} fixable {level} findings in {what}")
         return 1
     return 0
 

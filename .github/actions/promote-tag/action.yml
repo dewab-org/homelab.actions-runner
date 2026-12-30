@@ -1,0 +1,52 @@
+name: Promote a GHCR tag
+description: >-
+  Point a moving tag (e.g. latest) at an image already in GHCR, without
+  rebuilding or pulling it. Run it after the scan gate, so the moving tag never
+  names an image that failed. Harbor's hourly replication copies the result.
+  The job needs `packages: write`.
+
+inputs:
+  image:
+    description: Package name under ghcr.io/<owner>/.
+    required: true
+  from:
+    description: Existing tag to promote.
+    required: true
+  to:
+    description: Moving tag to point at it.
+    default: latest
+  token:
+    description: Token with write access to the package.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Move the tag
+      shell: bash
+      env:
+        GHCR_TOKEN: ${{ inputs.token }}
+        IMAGE: ${{ inputs.image }}
+        FROM: ${{ inputs.from }}
+        TO: ${{ inputs.to }}
+      run: |
+        set -euo pipefail
+        umask 077
+        tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+        # In a file, not in argv, where `ps` would show it.
+        printf 'header = "Authorization: Bearer %s"\n' "$(printf '%s' "$GHCR_TOKEN" | base64 -w0)" > "$tmp/auth"
+        owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+        url="https://ghcr.io/v2/${owner}/${IMAGE}/manifests"
+        curl -fsS -K "$tmp/auth" -o "$tmp/manifest" -w '%{content_type}' \
+          -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+          "$url/$FROM" > "$tmp/type"
+        type=$(cat "$tmp/type")
+        curl -fsS -K "$tmp/auth" -X PUT -H "Content-Type: $type" --data-binary "@$tmp/manifest" "$url/$TO"
+        digest() {
+          curl -fsSI -K "$tmp/auth" -H "Accept: $type" "$url/$1" \
+            | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}'
+        }
+        want=$(digest "$FROM"); got=$(digest "$TO")
+        [ -n "$want" ] && [ "$want" = "$got" ] \
+          || { echo "::error::$TO is '$got', expected '$want'"; exit 1; }
+        echo "ghcr.io/${owner}/${IMAGE}:$TO -> $FROM ($got)"

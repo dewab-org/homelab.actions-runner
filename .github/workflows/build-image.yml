@@ -97,6 +97,13 @@ on:
           harbor_ref is where the image would have gone.
         default: true
         type: boolean
+      immutable:
+        description: >-
+          Refuse to publish `version` if GHCR or Harbor already has it. For
+          images whose deployment pins the tag: a re-pushed tag is skipped by
+          imagePullPolicy IfNotPresent.
+        default: false
+        type: boolean
       no_cache:
         description: >-
           Skip the shared BuildKit cache. Required for rebuilds whose whole
@@ -278,6 +285,35 @@ jobs:
           printf 'harbor_ref=%s\n' "${harbor}:${immutable}" >> "$GITHUB_OUTPUT"
           printf 'immutable=%s\n' "${immutable}" >> "$GITHUB_OUTPUT"
           echo "publishing: $(IFS=,; echo "${names[*]}")"
+
+      # Only a 404 means the tag is free. Any other answer is unknown, and
+      # unknown must not be read as "not published yet".
+      - name: Refuse to overwrite a published tag
+        if: inputs.immutable && inputs.publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.refs.outputs.immutable }}
+        run: |
+          set -euo pipefail
+          accept="application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json"
+          accept="${accept},application/vnd.docker.distribution.manifest.v2+json"
+          free() {
+            local ref="$1" url="$2" code; shift 2
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$@" -H "Accept: ${accept}" "$url" || echo 000)
+            case "$code" in
+              404) echo "$ref is free" ;;
+              200) echo "::error::$ref already exists; bump the version or revision"; exit 1 ;;
+              *) echo "::error::could not check $ref (HTTP $code)"; exit 1 ;;
+            esac
+          }
+          repo="${{ inputs.harbor_project }}/${{ inputs.image_name }}"
+          free "harbor.lab.local/$repo:$TAG" "https://harbor.lab.local/v2/$repo/manifests/$TAG" \
+            -u "${HARBOR_ROBOT_USER}:${HARBOR_ROBOT_PASS}"
+          if [ "${{ inputs.push_ghcr }}" = "true" ]; then
+            repo="${{ github.repository_owner }}/${{ inputs.image_name }}"
+            free "ghcr.io/$repo:$TAG" "https://ghcr.io/v2/$repo/manifests/$TAG" \
+              -H "Authorization: Bearer $(printf '%s' "${GHCR_TOKEN}" | base64 -w0)"
+          fi
 
       - name: Build and publish
         env:

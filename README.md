@@ -56,7 +56,7 @@ Expected repository configuration:
 
 ## Shared image pipeline
 
-Other repositories build their images with these two pieces. Pin both to a
+Other repositories build their images with these pieces. Pin them to a
 commit SHA.
 
 **`.github/workflows/build-image.yml`** (reusable workflow) builds one image and
@@ -69,6 +69,11 @@ publishes it to Harbor and GHCR. `builder` picks where the build runs:
 
 `prepare` runs shell commands in the checkout first, for a build context that has
 to be generated. `publish: false` builds without pushing, for pull requests.
+`immutable: true` refuses to overwrite a tag that is already published.
+
+There is no Docker on the runners, so an image is tested by a `test` stage in its
+own Dockerfile that the last stage depends on. A failing test then fails the
+build and nothing is pushed.
 
 **`.github/actions/harbor-scan`** (composite action) fails a job on fixable
 HIGH/CRITICAL findings, using the scan Harbor runs on every push. The runner
@@ -87,6 +92,7 @@ scan:
       with:
         image: harbor.lab.local/homelab/my-image:1.2.3
         packages: os # or `all`
+        severity: high # or `critical`
         sarif_file: scan.sarif
     - if: always()
       uses: github/codeql-action/upload-sarif@v4
@@ -96,6 +102,9 @@ scan:
 
 A missing, failed or unreadable scan fails the job; it never passes for clean.
 Harbor's report has no file paths, so alerts name the image and package.
+
+**`.github/actions/promote-tag`** (composite action) points a moving tag such as
+`latest` at an image already in GHCR. Use it after the scan gate.
 
 ## Quality Checks
 
