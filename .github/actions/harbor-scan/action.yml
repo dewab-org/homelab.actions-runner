@@ -16,6 +16,12 @@ inputs:
   severity:
     description: Lowest severity that fails the build, `high` or `critical`.
     default: high
+  unfixed:
+    description: "`true` also fails on findings that have no fix yet."
+    default: "false"
+  ignore_file:
+    description: File of accepted CVE ids (.trivyignore format), in the checkout.
+    default: ""
   sarif_file:
     description: Where to write all HIGH/CRITICAL findings for upload-sarif.
     default: harbor-scan.sarif
@@ -38,6 +44,8 @@ runs:
         IMAGE: ${{ inputs.image }}
         PACKAGES: ${{ inputs.packages }}
         SEVERITY: ${{ inputs.severity }}
+        UNFIXED: ${{ inputs.unfixed }}
+        IGNORE_FILE: ${{ inputs.ignore_file }}
         SARIF_FILE: ${{ inputs.sarif_file }}
         SCAN_TIMEOUT: ${{ inputs.timeout }}
         VAULT_ADDR: ${{ inputs.vault_addr }}
@@ -57,5 +65,8 @@ runs:
         HARBOR_PASS="$(vault kv get -field=ROBOT_CI_SECRET secret/harbor-ci)"
         echo "::add-mask::$HARBOR_PASS"
         export HARBOR_USER HARBOR_PASS
-        python3 "$GITHUB_ACTION_PATH/harbor_scan.py" "$IMAGE" \
+        extra=()
+        [ "$UNFIXED" != true ] || extra+=(--unfixed)
+        [ -z "$IGNORE_FILE" ] || extra+=(--ignore-file "$IGNORE_FILE")
+        python3 "$GITHUB_ACTION_PATH/harbor_scan.py" "$IMAGE" "${extra[@]}" \
           --packages "$PACKAGES" --severity "$SEVERITY" --sarif "$SARIF_FILE" --timeout "$SCAN_TIMEOUT"

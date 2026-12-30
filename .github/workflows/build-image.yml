@@ -25,8 +25,8 @@
 #     GitHub.
 #
 # Callers must grant the job `packages: write` for the GHCR push, and pass
-# `secrets: inherit` only if they need their own secrets; this workflow needs
-# none beyond the automatic GITHUB_TOKEN.
+# `secrets: build_secrets` only if the Dockerfile mounts secrets; this workflow
+# itself needs none beyond the automatic GITHUB_TOKEN.
 name: Build and publish image
 
 on:
@@ -131,6 +131,10 @@ on:
         description: Vault Kubernetes auth role granting read on secret/harbor-ci (robot$ci only).
         default: images-ci
         type: string
+    secrets:
+      build_secrets:
+        description: Newline-separated id=value BuildKit secrets.
+        required: false
     outputs:
       harbor_ref:
         description: The immutable Harbor reference that was published.
@@ -319,6 +323,7 @@ jobs:
         env:
           MATRIX_BUILD_ARGS: ${{ inputs.build_args }}
           SECRET_FILES: ${{ inputs.secret_files }}
+          BUILD_SECRETS: ${{ secrets.build_secrets }}
         run: |
           set -euo pipefail
           args=()
@@ -330,6 +335,15 @@ jobs:
             s="$(echo "$s" | tr -d '\r' | xargs)"
             [ -n "$s" ] && args+=(--secret "id=${s%%=*},src=${s#*=}")
           done <<< "${SECRET_FILES}"
+          # Handed over through the environment, so no value is in argv or on disk.
+          n=0
+          while IFS= read -r s; do
+            [ -n "$s" ] || continue
+            [ -n "${s#*=}" ] || { echo "::error::build secret '${s%%=*}' is empty"; exit 1; }
+            n=$((n + 1)); export "BUILD_SECRET_$n=${s#*=}"
+            args+=(--secret "id=${s%%=*},env=BUILD_SECRET_$n")
+          done <<< "${BUILD_SECRETS}"
+          unset BUILD_SECRETS
           [ -n "${{ inputs.target }}" ] && args+=(--opt "target=${{ inputs.target }}")
           [ "${{ inputs.no_cache }}" = "true" ] && args+=(--no-cache)
 

@@ -69,7 +69,8 @@ publishes it to Harbor and GHCR. `builder` picks where the build runs:
 
 `prepare` runs shell commands in the checkout first, for a build context that has
 to be generated. `publish: false` builds without pushing, for pull requests.
-`immutable: true` refuses to overwrite a tag that is already published.
+`immutable: true` refuses to overwrite a tag that is already published. The
+`build_secrets` secret passes `id=value` lines to `RUN --mount=type=secret`.
 
 There is no Docker on the runners, so an image is tested by a `test` stage in its
 own Dockerfile that the last stage depends on. A failing test then fails the
@@ -104,7 +105,8 @@ A missing, failed or unreadable scan fails the job; it never passes for clean.
 Harbor's report has no file paths, so alerts name the image and package.
 
 **`.github/actions/promote-tag`** (composite action) points a moving tag such as
-`latest` at an image already in GHCR. Use it after the scan gate.
+`latest` at an image already in GHCR. Use it after the scan gate. With
+`overwrite: false` it leaves an existing tag alone.
 
 ## Quality Checks
 

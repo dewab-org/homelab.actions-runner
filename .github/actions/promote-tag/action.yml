@@ -15,6 +15,11 @@ inputs:
   to:
     description: Moving tag to point at it.
     default: latest
+  overwrite:
+    description: >-
+      `false` leaves an existing tag alone and succeeds, for version tags that
+      are published once.
+    default: "true"
   token:
     description: Token with write access to the package.
     default: ${{ github.token }}
@@ -29,6 +34,7 @@ runs:
         IMAGE: ${{ inputs.image }}
         FROM: ${{ inputs.from }}
         TO: ${{ inputs.to }}
+        OVERWRITE: ${{ inputs.overwrite }}
       run: |
         set -euo pipefail
         umask 077
@@ -41,6 +47,15 @@ runs:
           -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
           "$url/$FROM" > "$tmp/type"
         type=$(cat "$tmp/type")
+        if [ "$OVERWRITE" = false ]; then
+          # Only a 404 means the tag is free; anything else but 200 is unknown.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -K "$tmp/auth" -H "Accept: $type" "$url/$TO")
+          case "$code" in
+            404) ;;
+            200) echo "::notice::$IMAGE:$TO is already published; bump the version to release a new image"; exit 0 ;;
+            *) echo "::error::could not check $IMAGE:$TO (HTTP $code)"; exit 1 ;;
+          esac
+        fi
         curl -fsS -K "$tmp/auth" -X PUT -H "Content-Type: $type" --data-binary "@$tmp/manifest" "$url/$TO"
         digest() {
           curl -fsSI -K "$tmp/auth" -H "Accept: $type" "$url/$1" \
