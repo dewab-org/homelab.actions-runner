@@ -76,6 +76,10 @@ There is no Docker on the runners, so an image is tested by a `test` stage in it
 own Dockerfile that the last stage depends on. A failing test then fails the
 build and nothing is pushed.
 
+Start a test that opens ports with `RUN --network=none`. Builds on docker01 share
+one network, so two at once collide on `127.0.0.1`: on 2026-12-29 two NetBox
+tests met in one PostgreSQL.
+
 **`.github/actions/harbor-scan`** (composite action) fails a job on fixable
 HIGH/CRITICAL findings, using the scan Harbor runs on every push. The runner
 downloads and scans nothing. It also writes the findings as SARIF for GitHub's
