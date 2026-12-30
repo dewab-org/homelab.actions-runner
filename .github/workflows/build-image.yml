@@ -84,6 +84,19 @@ on:
         description: Also publish to ghcr.io/<owner>/<image_name>.
         default: true
         type: boolean
+      prepare:
+        description: >-
+          Shell commands to run in the checkout before the build, e.g. to
+          generate the build context. Runs with bash -euo pipefail, before any
+          registry credential is read.
+        default: ""
+        type: string
+      publish:
+        description: >-
+          false only builds (pull requests): nothing is pushed, and
+          harbor_ref is where the image would have gone.
+        default: true
+        type: boolean
       no_cache:
         description: >-
           Skip the shared BuildKit cache. Required for rebuilds whose whole
@@ -165,6 +178,12 @@ jobs:
           fi
           export PATH="$bindir:$PATH"
           buildctl --version && vault version
+
+      - name: Prepare the build context
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
 
       # `debug workers` is a real API call: unlike a port check it cannot pass
       # while the builder is unable to build or refuses our certificate.
@@ -278,18 +297,23 @@ jobs:
           [ -n "${{ inputs.target }}" ] && args+=(--opt "target=${{ inputs.target }}")
           [ "${{ inputs.no_cache }}" = "true" ] && args+=(--no-cache)
 
+          # Without an output the build runs in full and is then discarded.
+          if [ "${{ inputs.publish }}" = "true" ]; then
+            args+=(--output "type=image,\"name=${{ steps.refs.outputs.names }}\",push=true")
+          fi
+
           "$BUILDCTL" build \
             --frontend dockerfile.v0 \
             --local "context=${{ inputs.context }}" \
             --local "dockerfile=${{ inputs.context }}" \
             --opt "filename=${{ inputs.dockerfile }}" \
             --opt "platform=${{ inputs.platform }}" \
-            "${args[@]}" \
-            --output "type=image,\"name=${{ steps.refs.outputs.names }}\",push=true"
+            "${args[@]}"
 
       # The registries are the artifact of record. A zero exit from the build
       # is not evidence that a tag can be pulled back.
       - name: Verify published tags
+        if: inputs.publish
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -329,6 +353,7 @@ jobs:
             echo ""
             echo "Built on: ${BUILDER_USED}"
             echo ""
+            if [ "${{ inputs.publish }}" != "true" ]; then echo "Not published (build check only)."; exit 0; fi
             echo "| tag | Harbor | GHCR |"
             echo "| --- | --- | --- |"
             IFS=',' read -ra tags <<< "${{ steps.refs.outputs.tags }}"

@@ -67,6 +67,9 @@ publishes it to Harbor and GHCR. `builder` picks where the build runs:
 | `cluster` (default) | BuildKit in k3s (`homelab.k8s-workloads/buildkit`) | 4 CPU, on `k3s-n02` |
 | `docker01` | BuildKit on docker01 (`homelab.awx-automations` `playbooks/deploy-buildkit.yml`) | 6 CPU; needs the client certificate mounted in the runner pods. Falls back to `cluster` with a warning when it does not answer |
 
+`prepare` runs shell commands in the checkout first, for a build context that has
+to be generated. `publish: false` builds without pushing, for pull requests.
+
 **`.github/actions/harbor-scan`** (composite action) fails a job on fixable
 HIGH/CRITICAL findings, using the scan Harbor runs on every push. The runner
 downloads and scans nothing. It also writes the findings as SARIF for GitHub's
